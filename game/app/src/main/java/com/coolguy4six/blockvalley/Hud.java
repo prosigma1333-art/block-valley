@@ -25,6 +25,8 @@ class Hud extends View {
     private float scale = 1, width = 960, lookX, lookY;
     private int stickFinger = -1, lookFinger = -1, jumpFinger = -1;
     private boolean bag;
+    private final java.util.Map<String, android.media.MediaPlayer> walks = new java.util.HashMap<>();
+    private android.media.MediaPlayer walkNow;
 
     Hud(Context context, WorldRenderer world, GLSurfaceView gl) {
         super(context);
@@ -50,6 +52,14 @@ class Hud extends View {
                 catch (IOException e) { /* no replacement file */ }
         for (java.util.Map.Entry<String, byte[]> e : game.customSounds.entrySet())
             takes.put(e.getKey(), new int[]{load(context, "mod" + e.getKey().hashCode(), e.getValue())});
+        for (String name : new String[]{"grass", "stone"})
+            try (android.content.res.AssetFileDescriptor fd = context.getAssets().openFd("walk_" + name + ".mp3")) {
+                android.media.MediaPlayer m = new android.media.MediaPlayer();
+                m.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
+                m.setLooping(true);
+                m.prepare();
+                walks.put(name, m);
+            } catch (IOException e) { game.note = "Sound could not load"; }
         game.audio = name -> {
             int[] ids = takes.get(name);
             if (ids == null) ids = takes.get(name.replace("_break", ""));
@@ -114,10 +124,25 @@ class Hud extends View {
         if (Build.VERSION.SDK_INT >= 26) releasePointerCapture();
     }
 
-    void dispose() { sounds.release(); }
+    void dispose() {
+        sounds.release();
+        for (android.media.MediaPlayer m : walks.values()) m.release();
+        walks.clear();
+        walkNow = null;
+    }
+
+    private void walkSound(String name) {
+        android.media.MediaPlayer next = name == null ? null : walks.get(name);
+        if (next == walkNow) return;
+        if (walkNow != null) walkNow.pause();
+        if (next != null) next.start();
+        walkNow = next;
+    }
 
     void releaseKeys() {
         keys.clear();
+        game.walking = null;
+        walkSound(null);
         world.keyX = world.keyY = 0;
         world.jumpKey = false;
         release();
@@ -150,6 +175,7 @@ class Hud extends View {
             atlasSeen = game.atlasVersion;
             atlas.setPixels(game.atlas, 0, 1024, 0, 0, 1024, 1024);
         }
+        walkSound(bag ? null : game.walking);
         c.scale(scale, scale);
         paint.setTextAlign(Paint.Align.CENTER);
         paint.setTextSize(18);

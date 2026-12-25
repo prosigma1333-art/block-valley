@@ -5,7 +5,6 @@ public class BuiltInMods implements Mod {
     public void setup(final Game g) {
         final int blue = g.addBlockFromTile("Blue Ore", 8);
         g.blocks.get(blue).glows = true;
-        g.blocks.get(blue).onBreak = (x, y, z) -> g.vy = 16;
         g.addOre(blue, 40, 14);
 
         final int tnt = g.addBlockFromTile("TNT", 9);

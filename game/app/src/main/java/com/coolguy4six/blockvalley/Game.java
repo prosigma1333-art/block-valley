@@ -20,6 +20,10 @@ public class Game {
     public volatile int atlasVersion;
     public boolean rebuildAll;
     private float stride;
+    /** "grass" or "stone" while the player is walking on it, else null. */
+    public volatile String walking;
+    /** Hand swing progress: 1 just after an action, falling to 0. */
+    public float swing;
 
     public static class Button { public final String label; public final Runnable action; Button(String l, Runnable a) { label = l; action = a; } }
 
@@ -221,6 +225,8 @@ public class Game {
         boolean wasOnGround = onGround;
         float oldX = x, oldZ = z;
         onGround = false;
+        swing = Math.max(0, swing - dt * 4);
+        String step = null;
         int steps = 1 + (int) (Math.max(Math.abs(vy), speed) * dt / .2f);
         float h = dt / steps;
         for (int i = 0; i < steps; i++) {
@@ -234,14 +240,19 @@ public class Game {
             if (!wasOnGround) audio.play("land");
             stride += (float) Math.hypot(x - oldX, z - oldZ);
             int under = get((int) Math.floor(x), (int) Math.floor(y - 0.1f), (int) Math.floor(z));
-            if (stride > 1.8f) { stride = 0; if (under > 0) audio.play(blocks.get(under).sound); }
+            String sound = under > 0 ? blocks.get(under).sound : "";
+            boolean looped = sound.equals("grass") || sound.equals("stone");
+            if (looped && Math.hypot(x - oldX, z - oldZ) > dt * 0.5f) step = sound;
+            if (stride > 1.8f) { stride = 0; if (under > 0 && !looped) audio.play(sound); }
         }
+        walking = step;
         for (Tick t : ticks) t.tick(dt);
     }
     /** Break (place=false) or place/use (place=true) at the crosshair. Returns true if something happened. */
     public boolean act(boolean place) {
         float dx = (float) (-Math.sin(yaw) * Math.cos(pitch)), dy = (float) Math.sin(pitch), dz = (float) (-Math.cos(yaw) * Math.cos(pitch));
         int lx = 0, ly = -999, lz = 0;
+        swing = 1;
         for (float d = 0; d < reach; d += .02f) {
             int bx = (int) Math.floor(x + dx * d), by = (int) Math.floor(y + 1.62f + dy * d), bz = (int) Math.floor(z + dz * d);
             int hit = get(bx, by, bz);

@@ -28,9 +28,20 @@ class WorldRenderer implements GLSurfaceView.Renderer {
     private final float[] verts = new float[16 * 16 * Game.H * 6 * 6 * 6 / 2];
     private int program, texture, aPos, aUv, aLight, uMvp, uEye, uSky;
     private long last;
-    private float sinceSave;
+    private float sinceSave, clock;
+    private int handBuffer, skin, sleeve;
+    private final float[] model = new float[16];
 
-    WorldRenderer(Game game, File save) { this.game = game; this.save = save; }
+    WorldRenderer(Game game, File save) { this.game = game; this.save = save;
+        skin = flatTile(0xffd9a07a);
+        sleeve = flatTile(0xff2f8f9d);
+    }
+
+    private int flatTile(int color) {
+        int[] px = new int[256];
+        for (int i = 0; i < 256; i++) px[i] = color - (i * 7 % 5) * 0x030303;
+        return game.addTile(px);
+    }
 
     void saveNow() {
         try { game.save(save); } catch (IOException e) { game.note = "Could not save"; }
@@ -55,6 +66,8 @@ class WorldRenderer implements GLSurfaceView.Renderer {
         int[] id = new int[1];
         GLES20.glGenTextures(1, id, 0);
         texture = id[0];
+        GLES20.glGenBuffers(1, id, 0);
+        handBuffer = id[0];
         meshes.clear(); // old buffers died with the old context
         game.atlasDirty = true;
         last = System.nanoTime();
@@ -110,6 +123,62 @@ class WorldRenderer implements GLSurfaceView.Renderer {
             attribute(aLight, 1, 20);
             GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, m[1]);
         }
+        clock += dt;
+        drawHand();
+    }
+
+    /** First-person arm and held block, drawn in front of the world. */
+    private void drawHand() {
+        GLES20.glClear(GLES20.GL_DEPTH_BUFFER_BIT);
+        GLES20.glUniform3f(uEye, 0, 0, 0);
+        float s = (float) Math.sin(Math.PI * (1 - game.swing)); // out and back
+        float bop = game.bob() * 0.8f + (float) Math.sin(clock * 2) * 0.008f;
+        Matrix.setIdentityM(model, 0);
+        Matrix.translateM(model, 0, -0.22f * s, bop - 0.05f * s, -0.15f * s);
+        Matrix.translateM(model, 0, 0.75f, -0.65f, -0.7f); // swing around the elbow
+        Matrix.rotateM(model, 0, -40 * s, 1, 0, 0);
+        Matrix.translateM(model, 0, -0.75f, 0.65f, 0.7f);
+        float[] arm = model.clone();
+        Matrix.translateM(arm, 0, 0.75f, -0.58f, -0.95f);
+        Matrix.rotateM(arm, 0, 20, 0, 1, 0);
+        Matrix.rotateM(arm, 0, 25, 1, 0, 0);
+        box(arm, 0, 0, 0.17f, 0.19f, 0.19f, 0.36f, sleeve, sleeve, sleeve, 1);
+        box(arm, 0, 0, -0.18f, 0.17f, 0.17f, 0.34f, skin, skin, skin, 1);
+        int slot = game.inventory.selected, id = game.inventory.id[slot];
+        if (game.inventory.count[slot] == 0 || id <= 0) return;
+        Block b = game.blocks.get(id);
+        float[] held = model.clone();
+        Matrix.translateM(held, 0, 0.61f, -0.33f, -1.2f);
+        Matrix.rotateM(held, 0, 8, 1, 0, 0);
+        Matrix.rotateM(held, 0, 38, 0, 1, 0);
+        box(held, 0, 0, 0, 0.26f, 0.26f, 0.26f, b.top, b.side, b.bottom, b.glows ? 0 : 1);
+    }
+
+    /** A textured box; shade 0 means fully lit. */
+    private void box(float[] m, float x, float y, float z, float w, float h, float d, int top, int side, int bottom, int shade) {
+        int n = 0;
+        for (int[] f : FACES) {
+            int tile = f[1] > 0 ? top : f[1] < 0 ? bottom : side;
+            float u = (tile % 16) / 16f, v = (tile / 16) / 16f, e = 0.5f / 1024, s = 1 / 16f;
+            for (int i : CORNERS) {
+                verts[n++] = x + (f[4 + i * 3] - 0.5f) * w;
+                verts[n++] = y + (f[5 + i * 3] - 0.5f) * h;
+                verts[n++] = z + (f[6 + i * 3] - 0.5f) * d;
+                verts[n++] = i == 1 || i == 2 ? u + s - e : u + e;
+                verts[n++] = i >= 2 ? v + s - e : v + e;
+                verts[n++] = shade == 0 ? 1 : f[3] / 10f;
+            }
+        }
+        Matrix.multiplyMM(mvp, 0, proj, 0, m, 0);
+        GLES20.glUniformMatrix4fv(uMvp, 1, false, mvp, 0);
+        FloatBuffer data = ByteBuffer.allocateDirect(n * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        data.put(verts, 0, n).position(0);
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, handBuffer);
+        GLES20.glBufferData(GLES20.GL_ARRAY_BUFFER, n * 4, data, GLES20.GL_DYNAMIC_DRAW);
+        attribute(aPos, 3, 0);
+        attribute(aUv, 2, 12);
+        attribute(aLight, 1, 20);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, n / 6);
     }
 
     private void attribute(int a, int size, int offset) {
